@@ -619,7 +619,15 @@ fn all_gleam_files(
         use <- bool.guard(list.is_empty(errs), Nil)
         io.log_err([
           "Failed to load gleam files: ",
-          ..list.map(errs, string.inspect)
+          ..list.map(errs, fn(err: gen.GleamFileErr) {
+            case err {
+              gen.GleamFilepathInvalid(filepath: path) |
+              gen.GleamModulePathInvalid(path:) |
+              gen.GleamFileNotFound(path:, ..) |
+              gen.GleamFileInvalid(path:, ..) ->
+                path
+            }
+          })
         ])
       }
 
