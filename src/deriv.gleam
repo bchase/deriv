@@ -240,11 +240,11 @@ fn read_file(filepath: String, idx: Int) -> File {
 }
 
 fn file_path_to_gleam_module_str(path: String) -> String {
-  let assert Ok(leading_src_slash) = regexp.from_string("^src[/]")
+  let assert Ok(leading_path_src_slash) = regexp.from_string("^([/].+)?src[/]")
   let assert Ok(trailing_dot_gleam) = regexp.from_string("[.]gleam$")
 
   path
-  |> regexp.replace(each: leading_src_slash, in: _, with: "")
+  |> regexp.replace(each: leading_path_src_slash, in: _, with: "")
   |> regexp.replace(each: trailing_dot_gleam, in: _, with: "")
 }
 
