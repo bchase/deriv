@@ -723,36 +723,71 @@ pub type Ref {
   )
 }
 
-fn find_variant(
-  ref ref: Ref,
-) -> Result(g.Variant, Nil) {
-  case ref {
-    CustomTypeRef(def:, variant: Some(variant), ..) ->
-      def.def.definition.variants
-      |> list.find(fn(v) { v.name == variant })
-
-    _ ->
-      Error(Nil)
-  }
+pub fn find_variant(
+  def def: Def(g.CustomType),
+  variant variant: String,
+) -> Result(g.Variant, String) {
+  def.def.definition.variants
+  |> list.find(fn(v) { v.name == variant })
+  |> result.replace_error("Variant not found: " <> variant <> " " <> string.inspect(def))
 }
 
-fn find_field(
-  ref ref: Ref,
-) -> Result(g.Type, Nil) {
-  case ref {
-    CustomTypeRef(variant: Some(_variant), field: Some(field), ..) -> {
-      use variant <- result.try(find_variant(ref:))
+pub fn find_field(
+  def def: Def(g.CustomType),
+  variant variant: Option(String),
+  field field: String,
+) -> Result(g.Type, String) {
+    case variant {
+      Some(variant) -> find_field_in_variant(def:, variant:, field:)
+      None -> find_field_in_all_variants(def:, field:)
+    }
+}
+
+fn find_field_in_variant(
+  def def: Def(g.CustomType),
+  variant variant: String,
+  field field: String,
+) -> Result(g.Type, String) {
+  use variant <- result.try(find_variant(def:, variant:))
+
+  variant.fields
+  |> list.find_map(fn(f) {
+    case f {
+      g.LabelledVariantField(label:, item: type_) if label == field -> Ok(type_)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.replace_error("Field not found: " <> string.inspect(#(variant, field)) <> " " <> string.inspect(def))
+}
+
+fn find_field_in_all_variants(
+  def def: Def(g.CustomType),
+  field field: String,
+) -> Result(g.Type, String) {
+  let field_types =
+    def.def.definition.variants
+    |> list.filter_map(fn(variant) {
       variant.fields
       |> list.find_map(fn(f) {
         case f {
-          g.LabelledVariantField(label:, item: type_) if label == field -> Ok(type_)
+          g.LabelledVariantField(item: type_, label:) if label == field -> Ok(type_)
           _ -> Error(Nil)
         }
       })
-    }
+    })
 
-    _ ->
-      Error(Nil)
+  use field_type <- result.try(
+    list.first(field_types)
+    |> result.replace_error("Field not found: " <> field <> " " <> string.inspect(def))
+  )
+
+  use <- bool.guard(list.length(field_types) != list.length(def.def.definition.variants), {
+    Error("Variants must all include field: " <> field <> " " <> string.inspect(def))
+  })
+
+  case field_types |> list.all(fn(t) { t == field_type }) {
+    True -> Ok(field_type)
+    False -> Error("Field types differ b/w variants: " <> field <> " " <> string.inspect(def))
   }
 }
 

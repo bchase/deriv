@@ -9,8 +9,8 @@ import glance as g
 import deriv/internal/parser
 
 type Foo {
-  Foo(
-    bar: String,
+  Bar(
+    baz: String,
   )
 }
 
@@ -35,13 +35,23 @@ pub fn main() {
   }
 
   {
-    use ident <- result.try(parser.parse_ident("deriv/internal/debug.Foo", file:) |> result.replace_error("`parse_ident`"))
+    use ident <- result.try(parser.parse_ident("deriv/internal/debug.Foo.Bar.baz", file:) |> result.replace_error("`parse_ident`"))
     use ct <- result.try(parser.resolve_ident(ident:, get_custom_type:, get_function:))
 
     use ident <- result.try(parser.parse_ident("deriv/internal/debug.main", file:) |> result.replace_error("`parse_ident`"))
     use func <- result.try(parser.resolve_ident(ident:, get_custom_type:, get_function:))
 
+
+    let assert parser.CustomTypeRef(def: ct, variant:, field:) = ct
+    let assert Some(variant) = variant
+    let assert Some(field) = field
+
     echo ct
+    echo #(field, parser.find_field(ct, None, field))
+    echo #(variant, field, parser.find_field(ct, Some(variant), field))
+    echo #(variant, parser.find_variant(ct, variant))
+
+    let assert parser.FunctionRef(def: func) = func
     echo func
 
     Ok(Nil)
