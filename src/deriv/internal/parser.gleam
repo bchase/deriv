@@ -1,3 +1,4 @@
+import gleam/bool
 import bchase/io
 import gleam/set
 import gleam/pair
@@ -9,7 +10,7 @@ import gleam/string
 import gleam/regexp.{Match} as re
 import glance.{type CustomType, type TypeAlias} as g
 import deriv/internal/types.{type Derivation, Derivation, DerivField, type DerivFieldOpt, DerivFieldOpt, type DerivFieldOpts}
-import deriv/gen/types.{type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, Opts, CustomTypeVariantLabelledField} as _
+import deriv/gen/types.{type GleamFile, type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, type TypeDef, type Def, Def, Opts, CustomTypeVariantLabelledField, parse_gleam_module_path} as gen
 import deriv/internal/glance.{z} as dg
 import nibble
 import nibble/lexer
@@ -680,4 +681,489 @@ fn parse_type_gens_(
 
     RawTypeGens(gens:, opts:)
   }
+}
+
+// TODO mv non-parsing logic
+
+fn starts_with(
+  str str: String,
+  ch_to_ch f: fn(String) -> String
+) -> Bool {
+  str
+  |> string.first
+  |> result.map(fn(ch) { f(ch) == ch })
+  |> result.unwrap(False)
+}
+
+fn starts_with_lowercase(
+  str str: String,
+) -> Bool {
+  str |> starts_with(string.lowercase)
+}
+
+fn starts_with_uppercase(
+  str str: String,
+) -> Bool {
+  str |> starts_with(string.uppercase)
+}
+
+pub type Ident {
+  Ident(
+    module: GleamPath,
+    rest: List(String),
+  )
+}
+
+pub type Ref {
+  FunctionRef(def: Def(g.Function))
+  CustomTypeRef(
+    def: Def(g.CustomType),
+    variant: Option(String),
+    field: Option(String),
+  )
+}
+
+pub fn find_variant(
+  def def: Def(g.CustomType),
+  variant variant: String,
+) -> Result(g.Variant, String) {
+  def.def.definition.variants
+  |> list.find(fn(v) { v.name == variant })
+  |> result.replace_error("Variant not found: " <> variant <> " " <> string.inspect(def))
+}
+
+pub fn find_field(
+  def def: Def(g.CustomType),
+  variant variant: Option(String),
+  field field: String,
+) -> Result(g.Type, String) {
+    case variant {
+      Some(variant) -> find_field_in_variant(def:, variant:, field:)
+      None -> find_field_in_all_variants(def:, field:)
+    }
+}
+
+fn find_field_in_variant(
+  def def: Def(g.CustomType),
+  variant variant: String,
+  field field: String,
+) -> Result(g.Type, String) {
+  use variant <- result.try(find_variant(def:, variant:))
+
+  variant.fields
+  |> list.find_map(fn(f) {
+    case f {
+      g.LabelledVariantField(label:, item: type_) if label == field -> Ok(type_)
+      _ -> Error(Nil)
+    }
+  })
+  |> result.replace_error("Field not found: " <> string.inspect(#(variant, field)) <> " " <> string.inspect(def))
+}
+
+fn find_field_in_all_variants(
+  def def: Def(g.CustomType),
+  field field: String,
+) -> Result(g.Type, String) {
+  let field_types =
+    def.def.definition.variants
+    |> list.filter_map(fn(variant) {
+      variant.fields
+      |> list.find_map(fn(f) {
+        case f {
+          g.LabelledVariantField(item: type_, label:) if label == field -> Ok(type_)
+          _ -> Error(Nil)
+        }
+      })
+    })
+
+  use field_type <- result.try(
+    list.first(field_types)
+    |> result.replace_error("Field not found: " <> field <> " " <> string.inspect(def))
+  )
+
+  use <- bool.guard(list.length(field_types) != list.length(def.def.definition.variants), {
+    Error("Variants must all include field: " <> field <> " " <> string.inspect(def))
+  })
+
+  case field_types |> list.all(fn(t) { t == field_type }) {
+    True -> Ok(field_type)
+    False -> Error("Field types differ b/w variants: " <> field <> " " <> string.inspect(def))
+  }
+}
+
+fn type_def_to_def(
+  type_def td: TypeDef,
+) -> Def(g.CustomType) {
+  Def(path: td.path, def: td.def, qualified: td.qualified)
+}
+
+pub fn resolve_ident(
+  ident ident: Ident,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(Ref, String) {
+  let module = Some(ident.module.module)
+
+  case ident.rest {
+    [func_or_type] ->
+      case starts_with_lowercase(func_or_type), starts_with_uppercase(func_or_type) {
+        True, _ ->
+          get_function(module, func_or_type)
+          |> result.map(FunctionRef)
+
+        _, True ->
+          get_custom_type(module, func_or_type)
+          |> result.map(fn(def) {
+            CustomTypeRef(def: type_def_to_def(def), variant: None, field: None)
+          })
+
+        False, False ->
+          Error("Invalid func or type name: " <> string.inspect(ident))
+      }
+
+    [type_, field_or_variant] -> {
+      use def <- result.try(get_custom_type(module, type_))
+      let def = type_def_to_def(def)
+      case starts_with_lowercase(field_or_variant), starts_with_uppercase(field_or_variant) {
+        True, _ ->
+          Ok(CustomTypeRef(def:, variant: None, field: Some(field_or_variant)))
+
+        _, True ->
+          Ok(CustomTypeRef(def:, variant: Some(field_or_variant), field: None))
+
+        False, False ->
+          Error("Invalid field or variant name: " <> string.inspect(ident))
+      }
+    }
+
+    [type_, variant, field] -> {
+      use def <- result.try(get_custom_type(module, type_))
+      let def = type_def_to_def(def)
+      Ok(CustomTypeRef(def:, variant: Some(variant), field: Some(field)))
+    }
+
+    _ ->
+      Error("Invalid ident: " <> string.inspect(ident))
+
+  }
+}
+
+pub fn ident_re() -> re.Regexp {
+  let assert Ok(re) = "[./\\w]+" |> re.from_string
+  re
+}
+
+// TODO dup probably
+pub fn parse_ident(
+  str str: String,
+  file file: GleamFile,
+) -> Result(Ident, String) {
+  let err = "Bad ident: " <> str <> " | file: " <> file.filepath
+
+  use raw <- result.try({
+    let ident_re = ident_re()
+
+    re.scan(ident_re, str)
+    |> list.first
+    |> result.map(fn(m) { m.content })
+    |> result.replace_error("Invalid ident: " <> str)
+  })
+
+  case string.split(raw, ".") {
+    [type_or_func] ->
+      Ok(Ident(module: file.path, rest: [type_or_func]))
+
+    [module, ..rest] ->
+      module
+      |> parse_gleam_module_path
+      |> result.replace_error("`parse_ident` bad gleam module path: " <> module)
+      |> result.map(Ident(module: _, rest:))
+
+    _ ->
+      Error(err)
+  }
+  |> result.try(fn(ident) {
+    let assert Ok(re) = "\\w+" |> re.from_string
+    use <- bool.guard(!list.all(ident.rest, re.check(re, _)), Error(err))
+    Ok(ident)
+  })
+}
+
+pub type TopLevelCall {
+  TopLevelCall(
+    subject: Ref,
+    call: #(GleamPath, String),
+    opts: String,
+  )
+}
+
+pub fn top_level_type_gens(
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(List(#(g.Definition(g.CustomType), TypeGens)), String) {
+  let tl = parse_top_level(ctx:, get_custom_type:, get_function:)
+
+  tl.calls
+  |> list.group(fn(call) { call.subject })
+  |> dict.map_values(fn(subject, calls) {
+    let #(def, variant, field) =
+      case subject {
+        FunctionRef(..) -> panic as "top-level func gen currently unsupported"
+        CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
+      }
+
+    {
+      use #(gens, fields) <- result.try({
+        case variant, field {
+          Some(_variant), None |
+          None, Some(_field) ->
+            panic as { "`top_level_type_gens` variant or field only: " <> string.inspect(subject) }
+
+          Some(variant), Some(field) -> {
+            let custom_type = def.def.definition
+
+            use variant <- result.try({
+              custom_type.variants
+              |> list.find(fn(v) { v.name == variant })
+            })
+
+            use #(field_idx, field_name, field_type) <- result.try({
+              variant.fields
+              |> list.index_map(fn(x, i) { #(i, x) })
+              |> list.find_map(fn(x) {
+                let #(idx, f) = x
+                use #(field_name, field_type) <- result.try({
+                  case f {
+                    g.LabelledVariantField(item:, label:) -> Ok(#(label, item))
+                    g.UnlabelledVariantField(..) -> Error(Nil)
+                  }
+                })
+                use <- bool.guard(field_name != field, Error(Nil))
+                Ok(#(idx, field_name, field_type))
+              })
+            })
+
+            let field = CustomTypeVariantLabelledField(
+              custom_type:,
+              variant:,
+              field_idx:,
+              field_name:,
+              field_type:,
+            )
+
+            let gens =
+              calls
+              |> list.map(fn(call) {
+                let TopLevelCall(call: gen, opts:, ..) = call
+                gen.Gen1(module_path: gen.0, func: gen.1, opts: gen.Opts(raw: opts))
+              })
+
+            let fields: Dict(CustomTypeVariantLabelledField, List(Gen1)) =
+              dict.from_list([#(field, gens)])
+
+            Ok(#([], fields))
+          }
+
+          None, None -> {
+            let gens =
+              calls
+              |> list.map(fn(call) {
+                let TopLevelCall(call: gen, opts:, ..) = call
+                #(gen, opts)
+              })
+
+            Ok(#(gens, dict.new()))
+          }
+        }
+      })
+
+      let opts =
+        tl.custom_type_opts
+        |> dict.to_list
+        |> list.map(fn(x) {
+          let CustomTypeOptsKey(type_:, variant:, field:) = x.0
+
+          let field =
+            field
+            |> option.lazy_unwrap(fn() {
+              // io.println_error("[deriv] using empty string for field: " <> string.inspect(x))
+              ""
+            })
+
+          #(#(type_, variant, field), x.1)
+        })
+        |> dict.from_list
+
+      Ok(#(def.def, TypeGens(gens:, opts:, fields:)))
+    }
+  })
+  |> dict.to_list
+  |> list.map(pair.second)
+  |> result.values
+  |> Ok
+}
+
+pub type TopLevel {
+  TopLevel(
+    calls: List(TopLevelCall),
+    custom_type_opts: CustomTypeOpts,
+  )
+}
+
+type CustomTypeOpts = Dict(CustomTypeOptsKey, List(String))
+
+pub type CustomTypeOptsKey {
+  CustomTypeOptsKey(
+    type_: String,
+    variant: Option(String),
+    field: Option(String),
+  )
+}
+
+fn to_opt_key(
+  ref ref: Ref,
+) -> CustomTypeOptsKey {
+  case ref {
+    CustomTypeRef(def:, variant:, field:) ->
+      CustomTypeOptsKey(type_: def.def.definition.name, variant:, field:)
+
+    FunctionRef(..) ->
+      panic as "top-level opts for func refs currently unsupported"
+  }
+}
+
+// pub type CustomTypeOpts {
+//   CustomTypeOpts(dict: Dict(#(Option(String), Option(String)), String))
+// }
+
+pub fn parse_top_level(
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> TopLevel {
+  let lines =
+    ctx.file.src
+    |> string.split("\n")
+    |> list.filter(fn(l) { bool.negate(string.is_empty(l))})
+
+  let zero = TopLevel(calls: [], custom_type_opts: dict.new())
+
+  lines
+  |> list.fold(zero, fn(acc, line) {
+    parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
+  })
+}
+
+pub fn parse_top_level_line(
+  line line: String,
+  //
+  acc acc: TopLevel,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> TopLevel {
+  let assert Ok(magic_comment_start_re) = re.from_string("^[/][/][$]\\s*")
+
+  case re.split(magic_comment_start_re, line) {
+    ["", raw] -> {
+      let raw = string.trim_start(raw)
+
+      parse_top_level_opts(raw:, ctx:, get_custom_type:, get_function:)
+      |> result.map(fn(ref_opts) {
+        let key = to_opt_key(ref_opts.0)
+
+        let new = [ref_opts.1]
+
+        TopLevel(..acc, custom_type_opts: acc.custom_type_opts |> dict.upsert(key, fn(opts) {
+          opts
+          |> option.map(list.append(_, new))
+          |> option.unwrap(new)
+        }))
+      })
+      |> result.lazy_or(fn() {
+        parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
+        |> result.map(fn(call) {
+          TopLevel(..acc, calls: acc.calls |> list.append([call]))
+        })
+      })
+      |> fn(result) {
+        case result {
+          Ok(acc) -> acc
+          Error(err) -> panic as err
+        }
+      }
+    }
+
+    [] | [_] | _ -> acc
+  }
+}
+
+pub fn parse_top_level_call(
+  raw raw: String,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(TopLevelCall, String) {
+  let subject_call_re = ident_re()
+
+  use #(
+    re.Match(content: subject, ..),
+    re.Match(content: call, ..),
+  ) <- result.try({
+    case re.scan(subject_call_re, raw) {
+      [subject, call, ..] -> Ok(#(subject, call))
+      _ -> Error("Unable to parse top-level call from: " <> raw)
+    }
+  })
+
+  let opts =
+    raw
+    |> string.drop_start(string.length(subject))
+    |> string.trim_start
+    |> string.drop_start(string.length(call))
+    |> string.trim_start
+
+  use ident <- result.try(parse_ident(subject, file: ctx.file))
+  use subject <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+
+  use ident <- result.try(parse_ident(call, file: ctx.file))
+  use call <- result.try(
+    case ident.rest |> list.first {
+      Ok(func) -> Ok(#(ident.module, func))
+      Error(_) -> Error("Invalid ident: " <> raw <> " " <> string.inspect(ident))
+  })
+
+  Ok(TopLevelCall(subject:, call:, opts:))
+}
+
+fn parse_top_level_opts(
+  raw raw: String,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(#(Ref, String), String) {
+  let assert Ok(re) =
+    "([./\\w]+)\\s+[$]\\s+(.+)" |> re.from_string
+
+  use #(str, opts_str) <- result.try({
+    case re.scan(re, raw) {
+      [re.Match(submatches: [Some(ident), Some(opts_str)], ..)] -> Ok(#(ident, opts_str))
+      _ -> Error("No top-level opts match: " <> raw)
+    }
+  })
+
+  use ident <- result.try(parse_ident(str, ctx.file))
+  use ref <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+
+  Ok(#(ref, opts_str))
 }

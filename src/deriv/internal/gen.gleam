@@ -127,6 +127,7 @@ pub type GenErr {
   //
   GleamDependencyFailedToResolve(package: String)
   CustomTypeNotFound(path: GleamPath, type_: String)
+  FunctionNotFound(path: GleamPath, func: String)
   ImportNotFound(path: GleamPath, name: String)
   TypeIsNotCustomType(path: GleamPath, name: String, type_: g.Type)
   //
@@ -503,20 +504,38 @@ fn load_context(
 // ) {
 // }
 
-pub fn get_custom_type(
+pub fn ctx_for(
   mod mod: Option(String),
-  type_ type_: String,
   ctx ctx: Context,
-) -> Result(TypeDef, GenErr) {
+) -> Result(Context, GenErr) {
   use ctx <- try(case mod {
     None ->
       Ok(ctx)
 
     Some(module) -> {
+      // case module == ctx.file.path.full |> string.join("/") {
+      //   True ->
+      //     Ok(ctx)
+
+      //   False -> {
+      //     use path <- try(import_path(module:, ctx:))
+      //     load_context(path:, toml: ctx.toml)
+      //   }
+      // }
       use path <- try(import_path(module:, ctx:))
       load_context(path:, toml: ctx.toml)
     }
   })
+
+  Ok(ctx)
+}
+
+pub fn get_custom_type(
+  mod mod: Option(String),
+  type_ type_: String,
+  ctx ctx: Context,
+) -> Result(TypeDef, GenErr) {
+  use ctx <- try(ctx_for(mod:, ctx:))
 
   get_custom_type_in(ctx:, type_:)
   |> result.lazy_or(fn() {
@@ -529,6 +548,8 @@ fn import_path(
   module module: String,
   ctx ctx: Context,
 ) -> Result(GleamPath, GenErr) {
+  use <- bool.guard(module == string.join(ctx.file.path.full, "/"), Ok(ctx.file.path))
+
   use g.Definition(_, import_) <- try_err(
     ctx.file.ast.imports.named |> dict.get(module),
     always(ImportNotFound(path: ctx.file.path, name: module)),
@@ -578,6 +599,50 @@ fn get_custom_type_defined_in(
   |> result.replace_error(CustomTypeNotFound(type_:, path: ctx.file.path))
 }
 
+pub fn get_function(
+  mod mod: Option(String),
+  func func: String,
+  ctx ctx: Context,
+) -> Result(types.Def(g.Function), GenErr) {
+  use ctx <- try(ctx_for(mod:, ctx:))
+
+  get_function_defined_in(ctx:, func:)
+  |> result.lazy_or(fn() {
+    get_function_unqualified_import_in(ctx:, func:)
+  })
+  |> result.map(fn(td) { types.Def(..td, qualified: mod) }) // TODO elsewhere?
+}
+
+fn get_function_unqualified_import_in(
+  ctx ctx: Context,
+  func func: String,
+) -> Result(types.Def(g.Function), GenErr) {
+  use import_ <- try(
+    types.all_imports(ctx.file.ast.imports)
+    |> list.find(fn(import_) {
+      import_.definition.unqualified_values
+      |> list.any(fn(t) { t.name == func })
+    })
+    |> result.replace_error(Failed("`get_custom_type_unqualified_import_in` miss"))
+  )
+
+  let module = import_.definition.module
+  use path <- try_err(parse_gleam_module_path(path: module), GleamFileErr(_, nil()))
+  use ctx <- try(load_context(path:, toml: ctx.toml))
+
+  get_function_defined_in(ctx:, func:)
+}
+
+fn get_function_defined_in(
+  ctx ctx: Context,
+  func func: String,
+) -> Result(types.Def(g.Function), GenErr) {
+  ctx.file.ast.functions
+  |> dict.get(func)
+  |> result.map(fn(def) { types.Def(def:, path: ctx.file.path, qualified: None) })
+  |> result.replace_error(FunctionNotFound(func:, path: ctx.file.path))
+}
+
 fn get_custom_type_aliased_in(
   ctx ctx: Context,
   type_ type_: String,
@@ -594,12 +659,21 @@ fn get_custom_type_aliased_in(
       get_custom_type_in(ctx, name)
 
     g.NamedType(name:, module: Some(module), ..) -> {
-      use g.Definition(_, import_) <- try_err(
-        ctx.file.ast.imports.named |> dict.get(module),
-        always(ImportNotFound(path: ctx.file.path, name: module)),
-      )
+      use path <- result.try(
+        case module == string.join(ctx.file.path.full, "/") {
+          True ->
+            Ok(ctx.file.path)
 
-      use path <- try_err(parse_gleam_module_path(path: import_.module), GleamFileErr(_, nil()))
+          False -> {
+            use g.Definition(_, import_) <- try_err(
+              ctx.file.ast.imports.named |> dict.get(module),
+              always(ImportNotFound(path: ctx.file.path, name: module)),
+            )
+
+            use path <- try_err(parse_gleam_module_path(path: import_.module), GleamFileErr(_, nil()))
+            Ok(path)
+          }
+      })
       use ctx <- try(load_context(path:, toml: ctx.toml))
 
       get_custom_type_in(ctx, name)
@@ -721,12 +795,6 @@ fn type_gens(
 //   })
 // }
 
-fn gen_for_types(
-  tgs tgs: List(parser.TypeGens),
-) {
-
-}
-
 type ExprGensMsg {
   ExprGenFor(gen: #(String, String), reply: process.Subject(GenDef))
 }
@@ -786,8 +854,24 @@ pub fn process(
     }
   )
 
+  let top_level_type_gens =
+    parser.top_level_type_gens(
+      ctx:,
+      get_custom_type: fn(m, t) {
+        get_custom_type(m, t, ctx) |> result.map_error(string.inspect)
+      },
+      get_function: fn(m, t) {
+        get_function(m, t, ctx) |> result.map_error(string.inspect)
+      }
+    )
+    |> result.map_error(fn(err) {
+      io.println_error("`top_level_type_gens` failed: " <> err)
+    })
+    |> result.unwrap([])
+
   let #(tgs, fgs) =
     type_gens(ctx:)
+    |> list.append(top_level_type_gens)
     |> list.map(fn(t) {
       let #(ct, parser.TypeGens(gens:, opts:, fields:)) = t
 
