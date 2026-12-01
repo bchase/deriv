@@ -901,13 +901,36 @@ pub type TopLevelCall {
 pub type TopLevel {
   TopLevel(
     calls: List(TopLevelCall),
-    opts: Dict(Def(g.CustomType), CustomTypeOpts),
+    // opts: Dict(Def(g.CustomType), CustomTypeOpts),
+    custom_type_opts: CustomTypeOpts,
   )
 }
 
-pub type CustomTypeOpts {
-  CustomTypeOpts(dict: Dict(#(Option(String), Option(String)), String))
+type CustomTypeOpts = Dict(CustomTypeOptsKey, List(String))
+
+pub type CustomTypeOptsKey {
+  CustomTypeOptsKey(
+    type_: String,
+    variant: Option(String),
+    field: Option(String),
+  )
 }
+
+fn to_opt_key(
+  ref ref: Ref,
+) -> CustomTypeOptsKey {
+  case ref {
+    CustomTypeRef(def:, variant:, field:) ->
+      CustomTypeOptsKey(type_: def.def.definition.name, variant:, field:)
+
+    FunctionRef(..) ->
+      panic as "top-level opts for func refs currently unsupported"
+  }
+}
+
+// pub type CustomTypeOpts {
+//   CustomTypeOpts(dict: Dict(#(Option(String), Option(String)), String))
+// }
 
 pub fn parse_top_level(
   ctx ctx: gen.Context,
@@ -920,31 +943,12 @@ pub fn parse_top_level(
     |> string.split("\n")
     |> list.filter(fn(l) { bool.negate(string.is_empty(l))})
 
-let zero = TopLevel(calls: [], opts: dict.new())
+  let zero = TopLevel(calls: [], custom_type_opts: dict.new())
 
-lines
-|> list.fold(zero, fn(acc, line) {
-  parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
-})
-}
-
-fn upsert_opts(
-  opts opts: Option(CustomTypeOpts),
-  variant variant: Option(String),
-  field field: Option(String),
-  opts_str opts_str: String,
-) -> CustomTypeOpts {
-  case opts {
-    None ->
-      dict.new()
-      |> dict.insert(#(variant, field), opts_str)
-      |> CustomTypeOpts
-
-    Some(CustomTypeOpts(dict:)) ->
-      dict
-      |> dict.insert(#(variant, field), opts_str)
-      |> CustomTypeOpts
-  }
+  lines
+  |> list.fold(zero, fn(acc, line) {
+    parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
+  })
 }
 
 pub fn parse_top_level_line(
@@ -965,15 +969,15 @@ pub fn parse_top_level_line(
 
       parse_top_level_opts(raw:, ctx:, get_custom_type:, get_function:)
       |> result.map(fn(ref_opts) {
-        let #(def, variant, field) =
-          case ref_opts.0 {
-            CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
-            FunctionRef(..) -> panic as "top-level opts for func refs currently unsupported"
-          }
+        let key = to_opt_key(ref_opts.0)
 
-        TopLevel(..acc, opts: acc.opts |> dict.upsert(def,
-          upsert_opts(opts:_ , variant:, field:, opts_str: ref_opts.1)
-        ))
+        let new = [ref_opts.1]
+
+        TopLevel(..acc, custom_type_opts: acc.custom_type_opts |> dict.upsert(key, fn(opts) {
+          opts
+          |> option.map(list.append(_, new))
+          |> option.unwrap(new)
+        }))
       })
       |> result.lazy_or(fn() {
         parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)

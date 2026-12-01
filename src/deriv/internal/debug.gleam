@@ -42,7 +42,7 @@ pub fn main() {
     parser.parse_top_level(ctx:, get_custom_type:, get_function:)
     |> fn(tl) {
       list.each(tl.calls, fn(x) { echo x })
-      list.each(tl.opts |> dict.to_list, fn(x) { #("TopLevel opts: ", string.inspect(x)) |> echo })
+      list.each(tl.custom_type_opts |> dict.to_list, fn(x) { #("TopLevel opts: ", string.inspect(x)) |> echo })
       // dict.each(tl.opts, fn(k, v) {
       //   let vs = v.dict |> dict.to_list |> list.map(string.inspect) |> list.map(string.append("  ", suffix: _))
       //   io.log([ k |> string.inspect, ..vs ])
