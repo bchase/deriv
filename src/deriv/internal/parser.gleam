@@ -1,3 +1,4 @@
+import gleam/bool
 import bchase/io
 import gleam/set
 import gleam/pair
@@ -9,7 +10,7 @@ import gleam/string
 import gleam/regexp.{Match} as re
 import glance.{type CustomType, type TypeAlias} as g
 import deriv/internal/types.{type Derivation, Derivation, DerivField, type DerivFieldOpt, DerivFieldOpt, type DerivFieldOpts}
-import deriv/gen/types.{type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, Opts, CustomTypeVariantLabelledField} as _
+import deriv/gen/types.{type GleamFile, type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, type TypeDef, type Def, Def, Opts, CustomTypeVariantLabelledField, parse_gleam_module_path} as _
 import deriv/internal/glance.{z} as dg
 import nibble
 import nibble/lexer
@@ -680,4 +681,173 @@ fn parse_type_gens_(
 
     RawTypeGens(gens:, opts:)
   }
+}
+
+// TODO mv non-parsing logic
+
+fn starts_with(
+  str str: String,
+  ch_to_ch f: fn(String) -> String
+) -> Bool {
+  str
+  |> string.first
+  |> result.map(fn(ch) { f(ch) == ch })
+  |> result.unwrap(False)
+}
+
+fn starts_with_lowercase(
+  str str: String,
+) -> Bool {
+  str |> starts_with(string.lowercase)
+}
+
+fn starts_with_uppercase(
+  str str: String,
+) -> Bool {
+  str |> starts_with(string.uppercase)
+}
+
+pub type Ident {
+  Ident(
+    module: GleamPath,
+    rest: List(String),
+  )
+}
+
+pub type Ref {
+  FunctionRef(def: Def(g.Function))
+  CustomTypeRef(
+    def: Def(g.CustomType),
+    variant: Option(String),
+    field: Option(String),
+  )
+}
+
+fn find_variant(
+  ref ref: Ref,
+) -> Result(g.Variant, Nil) {
+  case ref {
+    CustomTypeRef(def:, variant: Some(variant), ..) ->
+      def.def.definition.variants
+      |> list.find(fn(v) { v.name == variant })
+
+    _ ->
+      Error(Nil)
+  }
+}
+
+fn find_field(
+  ref ref: Ref,
+) -> Result(g.Type, Nil) {
+  case ref {
+    CustomTypeRef(variant: Some(_variant), field: Some(field), ..) -> {
+      use variant <- result.try(find_variant(ref:))
+      variant.fields
+      |> list.find_map(fn(f) {
+        case f {
+          g.LabelledVariantField(label:, item: type_) if label == field -> Ok(type_)
+          _ -> Error(Nil)
+        }
+      })
+    }
+
+    _ ->
+      Error(Nil)
+  }
+}
+
+fn type_def_to_def(
+  type_def td: TypeDef,
+) -> Def(g.CustomType) {
+  Def(path: td.path, def: td.def, qualified: td.qualified)
+}
+
+pub fn resolve_ident(
+  ident ident: Ident,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(Ref, String) {
+  let module = Some(ident.module.full |> string.join("/"))
+
+  case ident.rest {
+    [func_or_type] ->
+      case starts_with_lowercase(func_or_type), starts_with_uppercase(func_or_type) {
+        True, _ ->
+          get_function(module, func_or_type)
+          |> result.map(FunctionRef)
+
+        _, True ->
+          get_custom_type(module, func_or_type)
+          |> result.map(fn(def) {
+            CustomTypeRef(def: type_def_to_def(def), variant: None, field: None)
+          })
+
+        False, False ->
+          Error("Invalid func or type name: " <> string.inspect(ident))
+      }
+
+    [type_, field_or_variant] -> {
+      use def <- result.try(get_custom_type(module, type_))
+      let def = type_def_to_def(def)
+      case starts_with_lowercase(field_or_variant), starts_with_uppercase(field_or_variant) {
+        True, _ ->
+          Ok(CustomTypeRef(def:, variant: None, field: Some(field_or_variant)))
+
+        _, True ->
+          Ok(CustomTypeRef(def:, variant: Some(field_or_variant), field: None))
+
+        False, False ->
+          Error("Invalid field or variant name: " <> string.inspect(ident))
+      }
+    }
+
+    [type_, variant, field] -> {
+      use def <- result.try(get_custom_type(module, type_))
+      let def = type_def_to_def(def)
+      Ok(CustomTypeRef(def:, variant: Some(variant), field: Some(field)))
+    }
+
+    _ ->
+      Error("Invalid ident: " <> string.inspect(ident))
+
+  }
+}
+
+// TODO dup probably
+pub fn parse_ident(
+  str str: String,
+  file file: GleamFile,
+) -> Result(Ident, Nil) {
+  case string.split(str, ".") {
+    [type_or_func] ->
+      Ok(Ident(module: file.path, rest: [type_or_func]))
+
+    [module, ..rest] ->
+      module
+      |> parse_gleam_module_path
+      |> result.map(Ident(module: _, rest:))
+
+    _ ->
+      Error(Nil)
+  }
+  |> result.try(fn(ident) {
+    let assert Ok(re) = "\\w+" |> re.from_string
+    use <- bool.guard(!list.all(ident.rest, re.check(re, _)), Error(Nil))
+    Ok(ident)
+  })
+}
+
+fn parse_top_level_call(
+) {
+// ) -> Result(TopLevelCall, Nil) {
+  let subject = todo
+  let call = todo
+  let opts = todo
+  // Ok(TopLevelCall(subject:, call:, opts:))
+  todo
+}
+
+fn parse_top_level_opts(
+) {
 }

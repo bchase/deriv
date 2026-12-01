@@ -1,32 +1,68 @@
+import gleam/option.{type Option, Some, None}
+import deriv/gen/types.{type GleamFile, type GleamToml, type TypeDef, type Context, Context}
+import deriv/internal/gen
+import gleam/string
 import gleam/list
 import gleam/result
 import simplifile
 import glance as g
+import deriv/internal/parser
 
-pub type Foo {
+type Foo {
   Foo(
     bar: String,
-    baz: Int,
   )
 }
 
-pub fn foo(
-  foo: Foo,
-) -> Foo {
-  Foo(..foo, bar: "")
-}
-
 pub fn main() {
-  {
-    use src <- result.try(simplifile.read("src/deriv/internal/debug.gleam") |> result.replace_error(Nil))
-    use module <- result.try(g.module(src) |> result.replace_error(Nil))
+  let assert Ok(toml) = gen.gleam_toml()
+    as "`gen` failed to load `gleam.toml` in pwd"
 
-    echo module.functions |> list.find(fn(f) { f.definition.name == "foo" })
+  let assert Ok(file) =
+    gen.load_gleam_file("src/deriv/internal/debug.gleam")
+    as "read this file"
+
+  let ctx = Context(toml:, file:)
+
+  let get_custom_type = fn(mod, type_) {
+    gen.get_custom_type(mod:, type_:, ctx:)
+    |> result.map_error(string.inspect)
+  }
+
+  let get_function = fn(mod, func) {
+    gen.get_function(mod:, func:, ctx:)
+    |> result.map_error(string.inspect)
+  }
+
+  {
+    use ident <- result.try(parser.parse_ident("deriv/internal/debug.Foo", file:) |> result.replace_error("`parse_ident`"))
+    use ct <- result.try(parser.resolve_ident(ident:, get_custom_type:, get_function:))
+
+    use ident <- result.try(parser.parse_ident("deriv/internal/debug.main", file:) |> result.replace_error("`parse_ident`"))
+    use func <- result.try(parser.resolve_ident(ident:, get_custom_type:, get_function:))
+
+    echo ct
+    echo func
 
     Ok(Nil)
   }
   |> result.unwrap(Nil)
-
-  Nil
 }
+
+//$ foo/bar.Baz derive.into asdf/qwer.Zxcv
+
+fn get_custom_type(module: Option(String), name: String) -> Result(TypeDef, String) {
+}
+
+// fn print_def() -> Nil {
+//   {
+//     use src <- result.try(simplifile.read("src/deriv/internal/debug.gleam") |> result.replace_error(Nil))
+//     use module <- result.try(g.module(src) |> result.replace_error(Nil))
+
+//     echo module.functions |> list.find(fn(f) { f.definition.name == "foo" })
+
+//     Ok(Nil)
+//   }
+//   |> result.unwrap(Nil)
+// }
 

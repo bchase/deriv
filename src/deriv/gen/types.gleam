@@ -63,6 +63,14 @@ pub type TypeDef {
   )
 }
 
+pub type Def(t) {
+  Def(
+    path: GleamPath,
+    def: g.Definition(t),
+    qualified: Option(String),
+  )
+}
+
 pub type TypeGenOpts = Dict(#(String, Option(String), String), List(String))
 
 pub type GleamPath {

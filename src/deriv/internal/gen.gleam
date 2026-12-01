@@ -127,6 +127,7 @@ pub type GenErr {
   //
   GleamDependencyFailedToResolve(package: String)
   CustomTypeNotFound(path: GleamPath, type_: String)
+  FunctionNotFound(path: GleamPath, func: String)
   ImportNotFound(path: GleamPath, name: String)
   TypeIsNotCustomType(path: GleamPath, name: String, type_: g.Type)
   //
@@ -503,20 +504,36 @@ fn load_context(
 // ) {
 // }
 
-pub fn get_custom_type(
+pub fn ctx_for(
   mod mod: Option(String),
-  type_ type_: String,
   ctx ctx: Context,
-) -> Result(TypeDef, GenErr) {
+) -> Result(Context, GenErr) {
   use ctx <- try(case mod {
     None ->
       Ok(ctx)
 
     Some(module) -> {
-      use path <- try(import_path(module:, ctx:))
-      load_context(path:, toml: ctx.toml)
+      case module == ctx.file.path.full |> string.join("/") {
+        True ->
+          Ok(ctx)
+
+        False -> {
+          use path <- try(import_path(module:, ctx:))
+          load_context(path:, toml: ctx.toml)
+        }
+      }
     }
   })
+
+  Ok(ctx)
+}
+
+pub fn get_custom_type(
+  mod mod: Option(String),
+  type_ type_: String,
+  ctx ctx: Context,
+) -> Result(TypeDef, GenErr) {
+  use ctx <- try(ctx_for(mod:, ctx:))
 
   get_custom_type_in(ctx:, type_:)
   |> result.lazy_or(fn() {
@@ -576,6 +593,50 @@ fn get_custom_type_defined_in(
   |> dict.get(type_)
   |> result.map(fn(def) { TypeDef(def:, path: ctx.file.path, qualified: None) })
   |> result.replace_error(CustomTypeNotFound(type_:, path: ctx.file.path))
+}
+
+pub fn get_function(
+  mod mod: Option(String),
+  func func: String,
+  ctx ctx: Context,
+) -> Result(types.Def(g.Function), GenErr) {
+  use ctx <- try(ctx_for(mod:, ctx:))
+
+  get_function_defined_in(ctx:, func:)
+  |> result.lazy_or(fn() {
+    get_function_unqualified_import_in(ctx:, func:)
+  })
+  |> result.map(fn(td) { types.Def(..td, qualified: mod) }) // TODO elsewhere?
+}
+
+fn get_function_unqualified_import_in(
+  ctx ctx: Context,
+  func func: String,
+) -> Result(types.Def(g.Function), GenErr) {
+  use import_ <- try(
+    types.all_imports(ctx.file.ast.imports)
+    |> list.find(fn(import_) {
+      import_.definition.unqualified_values
+      |> list.any(fn(t) { t.name == func })
+    })
+    |> result.replace_error(Failed("`get_custom_type_unqualified_import_in` miss"))
+  )
+
+  let module = import_.definition.module
+  use path <- try_err(parse_gleam_module_path(path: module), GleamFileErr(_, nil()))
+  use ctx <- try(load_context(path:, toml: ctx.toml))
+
+  get_function_defined_in(ctx:, func:)
+}
+
+fn get_function_defined_in(
+  ctx ctx: Context,
+  func func: String,
+) -> Result(types.Def(g.Function), GenErr) {
+  ctx.file.ast.functions
+  |> dict.get(func)
+  |> result.map(fn(def) { types.Def(def:, path: ctx.file.path, qualified: None) })
+  |> result.replace_error(FunctionNotFound(func:, path: ctx.file.path))
 }
 
 fn get_custom_type_aliased_in(
