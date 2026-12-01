@@ -799,11 +799,14 @@ fn type_def_to_def(
 
 pub fn resolve_ident(
   ident ident: Ident,
-  //
+  ctx ctx: gen.Context,
   get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
   get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
 ) -> Result(Ref, String) {
-  let module = Some(ident.module.module)
+  let module = {
+    use <- bool.guard(ident.module == ctx.file.path, None)
+    Some(ident.module.module)
+  }
 
   case ident.rest {
     [func_or_type] ->
@@ -1132,7 +1135,7 @@ pub fn parse_top_level_call(
     |> string.trim_start
 
   use ident <- result.try(parse_ident(subject, file: ctx.file))
-  use subject <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+  use subject <- result.try(resolve_ident(ident:, get_custom_type:, get_function:, ctx:))
 
   use ident <- result.try(parse_ident(call, file: ctx.file))
   use call <- result.try(
@@ -1163,7 +1166,7 @@ fn parse_top_level_opts(
   })
 
   use ident <- result.try(parse_ident(str, ctx.file))
-  use ref <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+  use ref <- result.try(resolve_ident(ident:, get_custom_type:, get_function:, ctx:))
 
   Ok(#(ref, opts_str))
 }
