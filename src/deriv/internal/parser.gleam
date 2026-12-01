@@ -10,7 +10,7 @@ import gleam/string
 import gleam/regexp.{Match} as re
 import glance.{type CustomType, type TypeAlias} as g
 import deriv/internal/types.{type Derivation, Derivation, DerivField, type DerivFieldOpt, DerivFieldOpt, type DerivFieldOpts}
-import deriv/gen/types.{type GleamFile, type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, type TypeDef, type Def, Def, Opts, CustomTypeVariantLabelledField, parse_gleam_module_path} as _
+import deriv/gen/types.{type GleamFile, type Gen1, Gen1, type AST, type GleamPath, type CustomTypeVariantLabelledField, type Opts, type TypeDef, type Def, Def, Opts, CustomTypeVariantLabelledField, parse_gleam_module_path} as gen
 import deriv/internal/glance.{z} as dg
 import nibble
 import nibble/lexer
@@ -853,34 +853,90 @@ pub fn resolve_ident(
 pub fn parse_ident(
   str str: String,
   file file: GleamFile,
-) -> Result(Ident, Nil) {
-  case string.split(str, ".") {
+) -> Result(Ident, String) {
+  let err = "Bad ident: " <> str <> " | file: " <> file.filepath
+
+  use raw <- result.try({
+    let assert Ok(ident_re) =
+      "[./\\w]+"
+      |> re.from_string
+
+    re.scan(ident_re, str)
+    |> list.first
+    |> result.map(fn(m) { m.content })
+    |> result.replace_error("Invalid ident: " <> str)
+  })
+
+  case string.split(raw, ".") {
     [type_or_func] ->
       Ok(Ident(module: file.path, rest: [type_or_func]))
 
     [module, ..rest] ->
       module
       |> parse_gleam_module_path
+      |> result.replace_error("`parse_ident` bad gleam module path: " <> module)
       |> result.map(Ident(module: _, rest:))
 
     _ ->
-      Error(Nil)
+      Error(err)
   }
   |> result.try(fn(ident) {
     let assert Ok(re) = "\\w+" |> re.from_string
-    use <- bool.guard(!list.all(ident.rest, re.check(re, _)), Error(Nil))
+    use <- bool.guard(!list.all(ident.rest, re.check(re, _)), Error(err))
     Ok(ident)
   })
 }
 
-fn parse_top_level_call(
+pub type TopLevelCall {
+  TopLevelCall(
+    subject: Ref,
+    call: #(GleamPath, String),
+    opts: String,
+  )
+}
+
+pub fn parse_top_level_call(
+  raw raw: String,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
 ) {
-// ) -> Result(TopLevelCall, Nil) {
-  let subject = todo
-  let call = todo
-  let opts = todo
-  // Ok(TopLevelCall(subject:, call:, opts:))
-  todo
+  let raw = string.trim_start(raw)
+
+  let assert Ok(subject_call_re) =
+    "[./\\w]+"
+    |> re.from_string
+
+  use #(
+  re.Match(content: subject, ..),
+  re.Match(content: call, ..),
+  ) <- result.try({
+    case re.scan(subject_call_re, raw) {
+      [subject, call, ..] -> Ok(#(subject, call))
+      _ -> Error("Unable to parse top-level call from: " <> raw)
+    }
+  })
+
+  let opts =
+    raw
+    |> string.drop_start(string.length(subject))
+    |> string.trim_start
+    |> string.drop_start(string.length(call))
+    |> string.trim_start
+
+  use ident <- result.try(parse_ident(subject, file: ctx.file))
+  use subject <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+
+  use ident <- result.try(parse_ident(call, file: ctx.file))
+  use call <- result.try(
+    case ident.rest |> list.first {
+      Ok(func) -> Ok(#(ident.module, func))
+      Error(_) -> Error("Invalid ident: " <> raw <> " " <> string.inspect(ident))
+  })
+
+  Ok(TopLevelCall(subject:, call:, opts:))
 }
 
 fn parse_top_level_opts(

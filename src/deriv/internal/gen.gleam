@@ -513,15 +513,17 @@ pub fn ctx_for(
       Ok(ctx)
 
     Some(module) -> {
-      case module == ctx.file.path.full |> string.join("/") {
-        True ->
-          Ok(ctx)
+      // case module == ctx.file.path.full |> string.join("/") {
+      //   True ->
+      //     Ok(ctx)
 
-        False -> {
-          use path <- try(import_path(module:, ctx:))
-          load_context(path:, toml: ctx.toml)
-        }
-      }
+      //   False -> {
+      //     use path <- try(import_path(module:, ctx:))
+      //     load_context(path:, toml: ctx.toml)
+      //   }
+      // }
+      use path <- try(import_path(module:, ctx:))
+      load_context(path:, toml: ctx.toml)
     }
   })
 
@@ -546,6 +548,8 @@ fn import_path(
   module module: String,
   ctx ctx: Context,
 ) -> Result(GleamPath, GenErr) {
+  use <- bool.guard(module == string.join(ctx.file.path.full, "/"), Ok(ctx.file.path))
+
   use g.Definition(_, import_) <- try_err(
     ctx.file.ast.imports.named |> dict.get(module),
     always(ImportNotFound(path: ctx.file.path, name: module)),
@@ -655,12 +659,21 @@ fn get_custom_type_aliased_in(
       get_custom_type_in(ctx, name)
 
     g.NamedType(name:, module: Some(module), ..) -> {
-      use g.Definition(_, import_) <- try_err(
-        ctx.file.ast.imports.named |> dict.get(module),
-        always(ImportNotFound(path: ctx.file.path, name: module)),
-      )
+      use path <- result.try(
+        case module == string.join(ctx.file.path.full, "/") {
+          True ->
+            Ok(ctx.file.path)
 
-      use path <- try_err(parse_gleam_module_path(path: import_.module), GleamFileErr(_, nil()))
+          False -> {
+            use g.Definition(_, import_) <- try_err(
+              ctx.file.ast.imports.named |> dict.get(module),
+              always(ImportNotFound(path: ctx.file.path, name: module)),
+            )
+
+            use path <- try_err(parse_gleam_module_path(path: import_.module), GleamFileErr(_, nil()))
+            Ok(path)
+          }
+      })
       use ctx <- try(load_context(path:, toml: ctx.toml))
 
       get_custom_type_in(ctx, name)
