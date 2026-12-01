@@ -803,7 +803,7 @@ pub fn resolve_ident(
   get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
   get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
 ) -> Result(Ref, String) {
-  let module = Some(ident.module.full |> string.join("/"))
+  let module = Some(ident.module.module)
 
   case ident.rest {
     [func_or_type] ->
@@ -1115,8 +1115,8 @@ pub fn parse_top_level_call(
   let subject_call_re = ident_re()
 
   use #(
-  re.Match(content: subject, ..),
-  re.Match(content: call, ..),
+    re.Match(content: subject, ..),
+    re.Match(content: call, ..),
   ) <- result.try({
     case re.scan(subject_call_re, raw) {
       [subject, call, ..] -> Ok(#(subject, call))

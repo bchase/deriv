@@ -158,6 +158,10 @@ fn should_gen_derive(
   |> should.equal(expected)
 }
 
+pub fn gen_derive_top_level_test() {
+  should_gen_derive(example_dir_name: "gen_derive_top_level")
+}
+
 pub fn gen_derive_zero_test() {
   should_gen_derive(example_dir_name: "gen_derive_zero")
 }

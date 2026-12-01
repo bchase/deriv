@@ -854,8 +854,24 @@ pub fn process(
     }
   )
 
+  let top_level_type_gens =
+    parser.top_level_type_gens(
+      ctx:,
+      get_custom_type: fn(m, t) {
+        get_custom_type(m, t, ctx) |> result.map_error(string.inspect)
+      },
+      get_function: fn(m, t) {
+        get_function(m, t, ctx) |> result.map_error(string.inspect)
+      }
+    )
+    |> result.map_error(fn(err) {
+      io.println_error("`top_level_type_gens` failed: " <> err)
+    })
+    |> result.unwrap([])
+
   let #(tgs, fgs) =
     type_gens(ctx:)
+    |> list.append(top_level_type_gens)
     |> list.map(fn(t) {
       let #(ct, parser.TypeGens(gens:, opts:, fields:)) = t
 

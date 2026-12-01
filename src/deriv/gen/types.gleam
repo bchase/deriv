@@ -779,7 +779,7 @@ pub fn parse_gleam_module_path(
 ) -> Result(GleamPath, Nil) {
   case string.split(path, "/") {
     [] -> Error(Nil)
-    [package, ..rest] as full->
+    [package, ..rest] as full ->
       case rest |> list.reverse {
         [] -> Ok(GleamPath(package:, module: package, full:))
         [module, ..] -> Ok(GleamPath(package:, module:, full:))
