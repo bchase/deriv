@@ -41,13 +41,26 @@ pub fn main() {
     // parser.parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
     parser.parse_top_level(ctx:, get_custom_type:, get_function:)
     |> fn(tl) {
-      list.each(tl.calls, fn(x) { echo x })
-      list.each(tl.custom_type_opts |> dict.to_list, fn(x) { #("TopLevel opts: ", string.inspect(x)) |> echo })
+      tl
+      // list.each(tl.calls, fn(x) { echo x })
+      // list.each(tl.custom_type_opts |> dict.to_list, fn(x) { #("TopLevel opts: ", string.inspect(x)) |> echo })
       // dict.each(tl.opts, fn(k, v) {
       //   let vs = v.dict |> dict.to_list |> list.map(string.inspect) |> list.map(string.append("  ", suffix: _))
       //   io.log([ k |> string.inspect, ..vs ])
       // })
     }
+
+    parser.top_level_type_gens(ctx:, get_custom_type:, get_function:)
+    |> result.map(fn(xs) {
+      list.each(xs, fn(x) {
+        echo x.0
+        list.each(x.1.gens, fn(x) { echo x })
+        dict.each(x.1.opts, fn(k, v) { echo #(k, v) })
+        dict.each(x.1.fields, fn(k, v) { echo #(k, v) })
+      })
+      xs
+    })
+    // |> echo
   }
   // {
   //   use ident <- result.try(parser.parse_ident("deriv/internal/debug.Foo.Bar.baz", file:) |> result.replace_error("`parse_ident`"))
@@ -73,12 +86,12 @@ pub fn main() {
   // }
 }
 
-//$ deriv/internal/debug.Foo.Bar.baz derive.abc xyz 123
-//$ deriv/internal/debug.Foo.baz derive.abc xyz 123
-//$ deriv/internal/debug.Foo derive.abc xyz 123
-//$ deriv/internal/debug.Foo abc xyz 123
+//$ deriv/internal/debug.Foo derive.custom_type custom type opts
+//$ deriv/internal/debug.Foo.Bar.baz derive.field field opts
+// //$ deriv/internal/debug.Foo.baz derive.abc xyz 123
+// //$ deriv/internal/debug.Foo derive.abc xyz 123
 
-//$ deriv/internal/debug.Foo $ 123
+//$ deriv/internal/debug.Foo $ abc 123
 //$ deriv/internal/debug.Foo.Bar $ abc 123
 //$ deriv/internal/debug.Foo.Bar.baz $ abc 123
 //$ deriv/internal/debug.Foo.baz $ abc 123

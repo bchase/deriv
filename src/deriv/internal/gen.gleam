@@ -795,12 +795,6 @@ fn type_gens(
 //   })
 // }
 
-fn gen_for_types(
-  tgs tgs: List(parser.TypeGens),
-) {
-
-}
-
 type ExprGensMsg {
   ExprGenFor(gen: #(String, String), reply: process.Subject(GenDef))
 }

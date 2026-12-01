@@ -898,10 +898,117 @@ pub type TopLevelCall {
   )
 }
 
+pub fn top_level_type_gens(
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(List(#(g.Definition(g.CustomType), TypeGens)), String) {
+  let tl = parse_top_level(ctx:, get_custom_type:, get_function:)
+
+  tl.calls
+  |> list.group(fn(call) { call.subject })
+  |> dict.map_values(fn(subject, calls) {
+    let #(def, variant, field) =
+      case subject {
+        FunctionRef(..) -> panic as "top-level func gen currently unsupported"
+        CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
+      }
+
+    {
+      use #(gens, fields) <- result.try({
+        case variant, field {
+          Some(_variant), None |
+          None, Some(_field) ->
+            panic as { "`top_level_type_gens` variant or field only: " <> string.inspect(subject) }
+
+          Some(variant), Some(field) -> {
+            let custom_type = def.def.definition
+
+            use variant <- result.try({
+              custom_type.variants
+              |> list.find(fn(v) { v.name == variant })
+            })
+
+            use #(field_idx, field_name, field_type) <- result.try({
+              variant.fields
+              |> list.index_map(fn(x, i) { #(i, x) })
+              |> list.find_map(fn(x) {
+                let #(idx, f) = x
+                use #(field_name, field_type) <- result.try({
+                  case f {
+                    g.LabelledVariantField(item:, label:) -> Ok(#(label, item))
+                    g.UnlabelledVariantField(..) -> Error(Nil)
+                  }
+                })
+                use <- bool.guard(field_name != field, Error(Nil))
+                Ok(#(idx, field_name, field_type))
+              })
+            })
+
+            let field = CustomTypeVariantLabelledField(
+              custom_type:,
+              variant:,
+              field_idx:,
+              field_name:,
+              field_type:,
+            )
+
+            let gens =
+              calls
+              |> list.map(fn(call) {
+                let TopLevelCall(call: gen, opts:, ..) = call
+                gen.Gen1(module_path: gen.0, func: gen.1, opts: gen.Opts(raw: opts))
+              })
+
+            let fields: Dict(CustomTypeVariantLabelledField, List(Gen1)) =
+              dict.from_list([#(field, gens)])
+
+            Ok(#([], fields))
+          }
+
+          None, None -> {
+            let gens =
+              calls
+              |> list.map(fn(call) {
+                let TopLevelCall(call: gen, opts:, ..) = call
+                #(gen, opts)
+              })
+
+            Ok(#(gens, dict.new()))
+          }
+        }
+      })
+
+      let opts =
+        tl.custom_type_opts
+        |> dict.to_list
+        |> list.map(fn(x) {
+          let CustomTypeOptsKey(type_:, variant:, field:) = x.0
+
+          let field =
+            field
+            |> option.lazy_unwrap(fn() {
+              // io.println_error("[deriv] using empty string for field: " <> string.inspect(x))
+              ""
+            })
+
+          #(#(type_, variant, field), x.1)
+        })
+        |> dict.from_list
+
+      Ok(#(def.def, TypeGens(gens:, opts:, fields:)))
+    }
+  })
+  |> dict.to_list
+  |> list.map(pair.second)
+  |> result.values
+  |> Ok
+}
+
 pub type TopLevel {
   TopLevel(
     calls: List(TopLevelCall),
-    // opts: Dict(Def(g.CustomType), CustomTypeOpts),
     custom_type_opts: CustomTypeOpts,
   )
 }
