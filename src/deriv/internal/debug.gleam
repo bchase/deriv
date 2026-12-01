@@ -1,3 +1,4 @@
+import bchase/io
 import gleam/dict
 import gleam/option.{type Option, Some, None}
 import deriv/gen/types.{type GleamFile, type GleamToml, type TypeDef, type Context, Context}
@@ -41,10 +42,13 @@ pub fn main() {
     parser.parse_top_level(ctx:, get_custom_type:, get_function:)
     |> fn(tl) {
       list.each(tl.calls, fn(x) { echo x })
-      list.each(tl.opts |> dict.to_list, fn(x) { echo x })
+      list.each(tl.opts |> dict.to_list, fn(x) { #("TopLevel opts: ", string.inspect(x)) |> echo })
+      // dict.each(tl.opts, fn(k, v) {
+      //   let vs = v.dict |> dict.to_list |> list.map(string.inspect) |> list.map(string.append("  ", suffix: _))
+      //   io.log([ k |> string.inspect, ..vs ])
+      // })
     }
   }
-  |> echo
   // {
   //   use ident <- result.try(parser.parse_ident("deriv/internal/debug.Foo.Bar.baz", file:) |> result.replace_error("`parse_ident`"))
   //   use ct <- result.try(parser.resolve_ident(ident:, get_custom_type:, get_function:))
@@ -72,14 +76,12 @@ pub fn main() {
 //$ deriv/internal/debug.Foo.Bar.baz derive.abc xyz 123
 //$ deriv/internal/debug.Foo.baz derive.abc xyz 123
 //$ deriv/internal/debug.Foo derive.abc xyz 123
+//$ deriv/internal/debug.Foo abc xyz 123
 
-//$ deriv/internal/debug.Foo abc 123
-//$ deriv/internal/debug.Foo.Bar abc 123
-//$ deriv/internal/debug.Foo.Bar.baz abc 123
-//$ deriv/internal/debug.Foo.baz abc 123
-
-fn get_custom_type(module: Option(String), name: String) -> Result(TypeDef, String) {
-}
+//$ deriv/internal/debug.Foo $ 123
+//$ deriv/internal/debug.Foo.Bar $ abc 123
+//$ deriv/internal/debug.Foo.Bar.baz $ abc 123
+//$ deriv/internal/debug.Foo.baz $ abc 123
 
 // fn print_def() -> Nil {
 //   {

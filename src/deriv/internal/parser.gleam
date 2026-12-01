@@ -849,6 +849,11 @@ pub fn resolve_ident(
   }
 }
 
+pub fn ident_re() -> re.Regexp {
+  let assert Ok(re) = "[./\\w]+" |> re.from_string
+  re
+}
+
 // TODO dup probably
 pub fn parse_ident(
   str str: String,
@@ -857,9 +862,7 @@ pub fn parse_ident(
   let err = "Bad ident: " <> str <> " | file: " <> file.filepath
 
   use raw <- result.try({
-    let assert Ok(ident_re) =
-      "[./\\w]+"
-      |> re.from_string
+    let ident_re = ident_re()
 
     re.scan(ident_re, str)
     |> list.first
@@ -917,12 +920,31 @@ pub fn parse_top_level(
     |> string.split("\n")
     |> list.filter(fn(l) { bool.negate(string.is_empty(l))})
 
-  let zero = TopLevel(calls: [], opts: dict.new())
+let zero = TopLevel(calls: [], opts: dict.new())
 
-  lines
-  |> list.fold(zero, fn(acc, line) {
-    parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
-  })
+lines
+|> list.fold(zero, fn(acc, line) {
+  parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
+})
+}
+
+fn upsert_opts(
+  opts opts: Option(CustomTypeOpts),
+  variant variant: Option(String),
+  field field: Option(String),
+  opts_str opts_str: String,
+) -> CustomTypeOpts {
+  case opts {
+    None ->
+      dict.new()
+      |> dict.insert(#(variant, field), opts_str)
+      |> CustomTypeOpts
+
+    Some(CustomTypeOpts(dict:)) ->
+      dict
+      |> dict.insert(#(variant, field), opts_str)
+      |> CustomTypeOpts
+  }
 }
 
 pub fn parse_top_level_line(
@@ -938,35 +960,25 @@ pub fn parse_top_level_line(
   let assert Ok(magic_comment_start_re) = re.from_string("^[/][/][$]\\s*")
 
   case re.split(magic_comment_start_re, line) {
-    ["", raw] ->
-      parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
-      |> result.map(fn(call) {
-        TopLevel(..acc, calls: acc.calls |> list.append([call]))
+    ["", raw] -> {
+      let raw = string.trim_start(raw)
+
+      parse_top_level_opts(raw:, ctx:, get_custom_type:, get_function:)
+      |> result.map(fn(ref_opts) {
+        let #(def, variant, field) =
+          case ref_opts.0 {
+            CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
+            FunctionRef(..) -> panic as "top-level opts for func refs currently unsupported"
+          }
+
+        TopLevel(..acc, opts: acc.opts |> dict.upsert(def,
+          upsert_opts(opts:_ , variant:, field:, opts_str: ref_opts.1)
+        ))
       })
       |> result.lazy_or(fn() {
-        parse_top_level_opts(raw:, ctx:, get_custom_type:, get_function:)
-        |> result.map(fn(x) {
-          let #(ref, opts_str) = x
-
-          let #(def, variant, field) =
-            case ref {
-              CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
-              FunctionRef(..) -> panic as "top-level opts for func refs currently unsupported"
-            }
-
-          TopLevel(..acc, opts: acc.opts |> dict.upsert(def, fn(opts) {
-            case opts {
-              None ->
-                dict.new()
-                |> dict.insert(#(variant, field), opts_str)
-                |> CustomTypeOpts
-
-              Some(CustomTypeOpts(dict:)) ->
-                dict
-                |> dict.insert(#(variant, field), opts_str)
-                |> CustomTypeOpts
-            }
-          }))
+        parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
+        |> result.map(fn(call) {
+          TopLevel(..acc, calls: acc.calls |> list.append([call]))
         })
       })
       |> fn(result) {
@@ -975,6 +987,7 @@ pub fn parse_top_level_line(
           Error(err) -> panic as err
         }
       }
+    }
 
     [] | [_] | _ -> acc
   }
@@ -988,11 +1001,7 @@ pub fn parse_top_level_call(
   get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
   get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
 ) -> Result(TopLevelCall, String) {
-  let raw = string.trim_start(raw)
-
-  let assert Ok(subject_call_re) =
-    "[./\\w]+"
-    |> re.from_string
+  let subject_call_re = ident_re()
 
   use #(
   re.Match(content: subject, ..),
@@ -1032,4 +1041,18 @@ fn parse_top_level_opts(
   get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
   get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
 ) -> Result(#(Ref, String), String) {
+  let assert Ok(re) =
+    "([./\\w]+)\\s+[$]\\s+(.+)" |> re.from_string
+
+  use #(str, opts_str) <- result.try({
+    case re.scan(re, raw) {
+      [re.Match(submatches: [Some(ident), Some(opts_str)], ..)] -> Ok(#(ident, opts_str))
+      _ -> Error("No top-level opts match: " <> raw)
+    }
+  })
+
+  use ident <- result.try(parse_ident(str, ctx.file))
+  use ref <- result.try(resolve_ident(ident:, get_custom_type:, get_function:))
+
+  Ok(#(ref, opts_str))
 }
