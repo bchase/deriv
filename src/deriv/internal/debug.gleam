@@ -1,3 +1,4 @@
+import gleam/dict
 import gleam/option.{type Option, Some, None}
 import deriv/gen/types.{type GleamFile, type GleamToml, type TypeDef, type Context, Context}
 import deriv/internal/gen
@@ -35,8 +36,13 @@ pub fn main() {
   }
 
   {
-    let raw = "deriv/internal/debug.Foo.Bar.baz derive.abc xyz 123"
-    parser.parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
+    // let raw = "deriv/internal/debug.Foo.Bar.baz derive.abc xyz 123"
+    // parser.parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
+    parser.parse_top_level(ctx:, get_custom_type:, get_function:)
+    |> fn(tl) {
+      list.each(tl.calls, fn(x) { echo x })
+      list.each(tl.opts |> dict.to_list, fn(x) { echo x })
+    }
   }
   |> echo
   // {
@@ -66,6 +72,11 @@ pub fn main() {
 //$ deriv/internal/debug.Foo.Bar.baz derive.abc xyz 123
 //$ deriv/internal/debug.Foo.baz derive.abc xyz 123
 //$ deriv/internal/debug.Foo derive.abc xyz 123
+
+//$ deriv/internal/debug.Foo abc 123
+//$ deriv/internal/debug.Foo.Bar abc 123
+//$ deriv/internal/debug.Foo.Bar.baz abc 123
+//$ deriv/internal/debug.Foo.baz abc 123
 
 fn get_custom_type(module: Option(String), name: String) -> Result(TypeDef, String) {
 }

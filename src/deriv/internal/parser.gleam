@@ -895,6 +895,91 @@ pub type TopLevelCall {
   )
 }
 
+pub type TopLevel {
+  TopLevel(
+    calls: List(TopLevelCall),
+    opts: Dict(Def(g.CustomType), CustomTypeOpts),
+  )
+}
+
+pub type CustomTypeOpts {
+  CustomTypeOpts(dict: Dict(#(Option(String), Option(String)), String))
+}
+
+pub fn parse_top_level(
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> TopLevel {
+  let lines =
+    ctx.file.src
+    |> string.split("\n")
+    |> list.filter(fn(l) { bool.negate(string.is_empty(l))})
+
+  let zero = TopLevel(calls: [], opts: dict.new())
+
+  lines
+  |> list.fold(zero, fn(acc, line) {
+    parse_top_level_line(line:, acc:, ctx:, get_custom_type:, get_function:)
+  })
+}
+
+pub fn parse_top_level_line(
+  line line: String,
+  //
+  acc acc: TopLevel,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> TopLevel {
+  let assert Ok(magic_comment_start_re) = re.from_string("^[/][/][$]\\s*")
+
+  case re.split(magic_comment_start_re, line) {
+    ["", raw] ->
+      parse_top_level_call(raw:, ctx:, get_custom_type:, get_function:)
+      |> result.map(fn(call) {
+        TopLevel(..acc, calls: acc.calls |> list.append([call]))
+      })
+      |> result.lazy_or(fn() {
+        parse_top_level_opts(raw:, ctx:, get_custom_type:, get_function:)
+        |> result.map(fn(x) {
+          let #(ref, opts_str) = x
+
+          let #(def, variant, field) =
+            case ref {
+              CustomTypeRef(def:, variant:, field:) -> #(def, variant, field)
+              FunctionRef(..) -> panic as "top-level opts for func refs currently unsupported"
+            }
+
+          TopLevel(..acc, opts: acc.opts |> dict.upsert(def, fn(opts) {
+            case opts {
+              None ->
+                dict.new()
+                |> dict.insert(#(variant, field), opts_str)
+                |> CustomTypeOpts
+
+              Some(CustomTypeOpts(dict:)) ->
+                dict
+                |> dict.insert(#(variant, field), opts_str)
+                |> CustomTypeOpts
+            }
+          }))
+        })
+      })
+      |> fn(result) {
+        case result {
+          Ok(acc) -> acc
+          Error(err) -> panic as err
+        }
+      }
+
+    [] | [_] | _ -> acc
+  }
+}
+
 pub fn parse_top_level_call(
   raw raw: String,
   //
@@ -902,7 +987,7 @@ pub fn parse_top_level_call(
   //
   get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
   get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
-) {
+) -> Result(TopLevelCall, String) {
   let raw = string.trim_start(raw)
 
   let assert Ok(subject_call_re) =
@@ -940,5 +1025,11 @@ pub fn parse_top_level_call(
 }
 
 fn parse_top_level_opts(
-) {
+  raw raw: String,
+  //
+  ctx ctx: gen.Context,
+  //
+  get_custom_type get_custom_type: fn(Option(String), String) -> Result(TypeDef, String),
+  get_function get_function: fn(Option(String), String) -> Result(Def(g.Function), String),
+) -> Result(#(Ref, String), String) {
 }
