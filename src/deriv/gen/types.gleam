@@ -490,6 +490,8 @@ pub fn has_gen_param(
   |> cont
 }
 
+//
+
 pub fn success(val: t) -> Gen(t, ctx) {
   pure(val)
 }
@@ -557,7 +559,7 @@ pub fn type_params(
   use types <- bind(
     params
     |> map_m(fn(t) {
-      get_type_def_for(t)
+      get_type_def_for_(t)
       |> map(pair.new(t, _))
     })
   )
@@ -599,7 +601,7 @@ pub fn pun_variant_named_param(
     }
   })
 
-  use td <- bind(get_type_def_for(t))
+  use td <- bind(get_type_def_for_(t))
 
   use <- write(name |> list.wrap |> set.from_list, lens_fields, set.union)
 
@@ -618,7 +620,22 @@ fn find_named_param(
   })
 }
 
-fn get_type_def_by(
+pub fn get_type_def_by(
+  mod mod: Option(String),
+  type_ type_: String,
+  cont cont: fn(Result(TypeDef, Nil)) -> Gen(t, ctx)
+) -> Gen(t, ctx) {
+  bind(get_type_def_by_(mod:, type_:), cont)
+}
+
+pub fn get_type_def_for(
+  type_ type_: g.Type,
+  cont cont: fn(Result(TypeDef, Nil)) -> Gen(t, ctx)
+) -> Gen(t, ctx) {
+  bind(get_type_def_for_(type_:), cont)
+}
+
+fn get_type_def_by_(
   mod mod: Option(String),
   type_ type_: String,
 ) -> Gen(Result(TypeDef, Nil), a) {
@@ -626,12 +643,12 @@ fn get_type_def_by(
   pure(get_type(mod, type_))
 }
 
-fn get_type_def_for(
+fn get_type_def_for_(
   type_ type_: g.Type,
 ) -> Gen(Result(TypeDef, Nil), a) {
   case type_ {
     g.NamedType(module:, name:, ..) ->
-      get_type_def_by(module, name)
+      get_type_def_by_(module, name)
 
     _ ->
       pure(Error(Nil))
