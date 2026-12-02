@@ -1450,7 +1450,8 @@ fn build_expr(
   get_type get_type: fn(Option(String), String) -> Result(TypeDef, Nil),
   ctx ctx: Context,
 ) -> Result(GenExpr, GenErr) {
-  let args = types.Args(raw: args, named: parser.parse_named_params(args))
+  let #(named, rest) = parser.parse_named_params(args)
+  let args = types.Args(raw: args, named:, rest:)
 
   case gen, def {
     types.VariantClauseCaseExprGen(clauses: gens), Function(func:) ->

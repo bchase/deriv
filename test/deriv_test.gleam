@@ -316,16 +316,24 @@ type Foo {
 
 pub fn gen_named_params_test() {
   // let str = "foo:\"123\" hoge:\"fuka \\\"piyo\\\" bar:\"baz_boo\""
-  let str = "foo:\"123\" hoge:\"fuka piyo\"  bar:\"baz_boo\" ident:pkg/mod/sub.func"
+  let str = "asdf foo:\"123\" qwer hoge:\"fuka piyo\"  bar:\"baz_boo\" ident:pkg/mod/sub.func"
 
-  dict.from_list([
+  let #(named, rest) = parser.parse_named_params(str)
+
+  named
+  |> should.equal(dict.from_list([
     #("foo", "123"),
     // #("hoge", "\"fuka \\\"piyo\\\""),
     #("hoge", "fuka piyo"),
     #("bar", "baz_boo"),
     #("ident", "pkg/mod/sub.func"),
+  ]))
+
+  rest
+  |> should.equal([
+    "asdf",
+    "qwer",
   ])
-  |> should.equal(parser.parse_named_params(str), _)
 }
 
 pub fn gen_test() {

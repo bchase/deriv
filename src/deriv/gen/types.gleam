@@ -167,6 +167,7 @@ pub type Args {
   Args(
     raw: String,
     named: Dict(String, String),
+    rest: List(String),
   )
 }
 

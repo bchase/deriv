@@ -338,6 +338,8 @@ type Token {
   Bare(String)
   Colon
   Str(String)
+  //
+  NonKeyVal(String)
 }
 
 fn lexer() -> lexer.Lexer(Token, Nil) {
@@ -347,11 +349,31 @@ fn lexer() -> lexer.Lexer(Token, Nil) {
     lexer.identifier("[a-z]", "[-_a-zA-Z0-9./]", set.new(), Bare),
     lexer.string("\"", Str),
 
+    lexer.identifier("[^:\"\\s]", "[^:\\s]", set.new(), NonKeyVal),
+
     lexer.whitespace(Nil) |> lexer.ignore,
   ])
 }
 
 fn parser() {
+  nibble.one_of([
+    key_val_parser(),
+    non_key_val_parser(),
+  ])
+}
+
+fn non_key_val_parser() {
+  use str <- nibble.do(nibble.take_map("non key val", fn(t) {
+    case t {
+      NonKeyVal(key) -> Some(key)
+      _ -> None
+    }
+  }))
+
+  nibble.return(Error(str))
+}
+
+fn key_val_parser() {
   use key <- nibble.do(nibble.take_map("key bare", fn(t) {
     case t {
       Bare(key) -> Some(key)
@@ -359,37 +381,45 @@ fn parser() {
     }
   }))
 
-  use _ <- nibble.do(nibble.token(Colon))
+  nibble.one_of([
+    {
+      use _<- nibble.do(nibble.token(Colon))
 
-  use val <- nibble.do(
-    nibble.one_of([
-      nibble.take_map("val str", fn(t) {
-        case t {
-          Str(val) -> Some(val)
-          _ -> None
-        }
-      }),
-      nibble.take_map("val bare", fn(t) {
-        case t {
-          Bare(val) -> Some(val)
-          _ -> None
-        }
-      }),
-    ])
-  )
+      use val <- nibble.do(
+        nibble.one_of([
+          nibble.take_map("val str", fn(t) {
+            case t {
+              Str(val) -> Some(val)
+              _ -> None
+            }
+          }),
+          nibble.take_map("val bare", fn(t) {
+            case t {
+              Bare(val) -> Some(val)
+              _ -> None
+            }
+          }),
+        ])
+      )
 
-  nibble.return(#(key, val))
+      nibble.return(Ok(#(key, val)))
+    },
+
+    nibble.return(Error(key))
+  ])
 }
 
 pub fn parse_named_params(
   str str: String,
-) -> Dict(String, String) {
+) -> #(Dict(String, String), List(String)) {
   {
     use tokens <- result.try(str |> lexer.run(lexer()) |> result.replace_error(Nil))
     use pairs <- result.try(nibble.run(tokens, nibble.many(parser())) |> result.replace_error(Nil))
-    Ok(dict.from_list(pairs))
+    let #(pairs, rest) = result.partition(pairs)
+    let rest = list.reverse(rest)
+    Ok(#(dict.from_list(pairs), rest))
   }
-  |> result.unwrap(dict.new())
+  |> result.unwrap(#(dict.new(), []))
 }
 
 //
