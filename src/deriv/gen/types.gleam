@@ -485,11 +485,7 @@ pub fn has_gen_param(
 ) -> Gen(t, ctx) {
   use args <- read(lens_args)
 
-  let assert Ok(ws_re) =
-    "\\s+" |> re.from_string
-
-  args.raw
-  |> re.split(ws_re, _)
+  args.rest
   |> list.any(fn(token) { token == str })
   |> cont
 }
