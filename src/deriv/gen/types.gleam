@@ -241,11 +241,22 @@ const lens_funcs = lens.Lens(get: get_funcs, set: set_funcs)
 fn get_funcs(x: Write) { x.funcs }
 fn set_funcs(x: Write, funcs) { Write(..x, funcs:)}
 
-pub fn try(
+pub fn do(
   gen gen: Gen(a, ctx),
   cont cont: fn(a) -> Gen(b, ctx),
 ) -> Gen(b, ctx) {
   bind(gen, cont)
+}
+
+pub fn try(
+  gen gen: Gen(Result(a, String), ctx),
+  cont cont: fn(a) -> Gen(b, ctx),
+) -> Gen(b, ctx) {
+  use result <- bind(gen)
+  case result {
+    Ok(x) -> cont(x)
+    Error(err) -> fail(err)
+  }
 }
 
 pub fn sequence(

@@ -22,7 +22,7 @@ pub fn handle_case() -> GenDef {
       param_type,
       return_type,
       encode_func,
-    ) <- x.try({case req_type_param_types {
+    ) <- x.do({case req_type_param_types {
       [
         #(g.NamedType(..) as param_type, _param_custom_type),
         #(g.NamedType(name: return_type_name, ..) as return_type, _),
