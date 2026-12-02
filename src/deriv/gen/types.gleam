@@ -563,7 +563,7 @@ pub fn variant(
 
 pub fn type_params(
   type_ type_: g.Type,
-  cont cont: fn(List(#(g.Type, Result(TypeDef, Nil)))) -> Gen(t, ctx),
+  cont cont: fn(List(#(g.Type, Result(TypeDef, String)))) -> Gen(t, ctx),
 ) -> Gen(t, ctx) {
   use params <- bind(for_named_type(type_, fn(nt) { nt.parameters }))
 
@@ -601,7 +601,7 @@ fn for_named_type(
 
 pub fn pun_variant_named_param(
   name name: String,
-  cont cont: fn(g.Field(a), g.Type, Result(TypeDef, Nil)) -> GenVariantCaseClause(t),
+  cont cont: fn(g.Field(a), g.Type, Result(TypeDef, String)) -> GenVariantCaseClause(t),
 ) -> GenVariantCaseClause(t) {
   use var, _td <- variant()
 
@@ -634,20 +634,34 @@ fn find_named_param(
 pub fn get_type_def_by(
   mod mod: Option(String),
   type_ type_: String,
-) -> Gen(Result(TypeDef, Nil), a) {
+) -> Gen(Result(TypeDef, String), a) {
   use get_type <- read(lens_get_type)
-  pure(get_type(mod, type_))
+  case get_type(mod, type_) {
+    Ok(t) ->
+      pure(Ok(t))
+
+    Error(Nil) ->
+      pure(Error(string.join([
+        "`get_type_def_by` failed to find module / type: ",
+        string.inspect(mod),
+        " / ",
+        string.inspect(type_),
+      ], "")))
+  }
 }
 
 pub fn get_type_def_for(
   type_ type_: g.Type,
-) -> Gen(Result(TypeDef, Nil), a) {
+) -> Gen(Result(TypeDef, String), a) {
   case type_ {
     g.NamedType(module:, name:, ..) ->
       get_type_def_by(module, name)
 
     _ ->
-      pure(Error(Nil))
+      pure(Error(string.join([
+        "`get_type_def_for` needs `glance.NamedType`, got: ",
+        string.inspect(type_),
+      ], "")))
   }
 }
 
