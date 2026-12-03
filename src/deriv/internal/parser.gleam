@@ -559,40 +559,44 @@ pub fn from_raw(
   type_ type_: g.CustomType,
   parse parse: fn(String) -> Result(GleamPath, String),
 ) -> TypeGens {
-  let gens =
+  let #(gens, type_opts) =
     gen.gens
-    |> list.filter_map(fn(str) {
-      let #(gen_str, rest_str) =
+    |> list.map(fn(str) {
+      let #(first_str, rest_str) =
         case string.split(str, " ") {
           [] -> #(str, "")
           [str, ..rest] -> #(str, rest |> string.join(" ") |> string.trim)
         }
 
-      case string.split(gen_str, ".") {
+      case string.split(first_str, ".") {
         [] | [_] | [_, _, _, ..] -> {
-          io.log_err([
-            "failed to parse type gen:",
-            string.inspect(gen),
-          ])
-          Error(Nil)
+          // io.log_err([
+          //   "failed to parse type gen:",
+          //   string.inspect(gen),
+          // ])
+          Error(#(first_str, rest_str))
         }
 
         [str, func] ->
           case parse(str) {
-            Error(err) -> {
-              io.log_err([
-                "failed to parse type gen gleam module path:",
-                err,
-              ])
-              Error(Nil)
+            Error(_err) -> {
+              // io.log_err([
+              //   "failed to parse type gen gleam module path:",
+              //   err,
+              // ])
+              Error(#(first_str, rest_str))
             }
 
-            Ok(path) -> Ok(#(#(path, func), rest_str))
+            Ok(path) -> {
+              let gen = #(#(path, func), rest_str)
+              Ok(gen)
+            }
           }
       }
     })
+    |> result.partition
 
-  let opts =
+  let field_opts =
     gen.opts
     |> dict.to_list
     |> list.flat_map(fn(t) {
@@ -609,6 +613,17 @@ pub fn from_raw(
         #(#(var, field, key), val)
       })
     })
+
+  let type_opts =
+    type_opts
+    |> list.map(fn(x) {
+      let #(key, val) = x
+      #(#(type_.name, None, key), val)
+    })
+
+  let opts =
+    field_opts
+    |> list.append(type_opts)
     |> list.group(pair.first)
     |> dict.map_values(fn(_key, vals) {
       list.map(vals, pair.second)
