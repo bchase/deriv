@@ -409,17 +409,24 @@ fn key_val_parser() {
   ])
 }
 
+pub fn parse_args(
+  raw raw: String,
+) -> gen.Args {
+  let #(rest, named) = parse_named_params(str: raw)
+  gen.Args(raw:, named:, rest:)
+}
+
 pub fn parse_named_params(
   str str: String,
-) -> #(Dict(String, String), List(String)) {
+) -> #(List(String), Dict(String, String)) {
   {
     use tokens <- result.try(str |> lexer.run(lexer()) |> result.replace_error(Nil))
     use pairs <- result.try(nibble.run(tokens, nibble.many(parser())) |> result.replace_error(Nil))
     let #(pairs, rest) = result.partition(pairs)
     let rest = list.reverse(rest)
-    Ok(#(dict.from_list(pairs), rest))
+    Ok(#(rest, dict.from_list(pairs)))
   }
-  |> result.unwrap(#(dict.new(), []))
+  |> result.unwrap(#([], dict.new()))
 }
 
 //

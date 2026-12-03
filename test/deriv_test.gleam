@@ -318,7 +318,7 @@ pub fn gen_named_params_test() {
   // let str = "foo:\"123\" hoge:\"fuka \\\"piyo\\\" bar:\"baz_boo\""
   let str = "asdf foo:\"123\" qwer hoge:\"fuka piyo\"  bar:\"baz_boo\" ident:pkg/mod/sub.func"
 
-  let #(named, rest) = parser.parse_named_params(str)
+  let #(rest, named) = parser.parse_named_params(str)
 
   named
   |> should.equal(dict.from_list([
