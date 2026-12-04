@@ -346,7 +346,7 @@ fn lexer() -> lexer.Lexer(Token, Nil) {
   lexer.simple([
     lexer.token(":", Colon),
 
-    lexer.identifier("[a-z]", "[-_a-zA-Z0-9./]", set.new(), Bare),
+    lexer.identifier("[a-zA-Z]", "[-_a-zA-Z0-9./]", set.new(), Bare),
     lexer.string("\"", Str),
 
     lexer.identifier("[^:\"\\s]", "[^:\\s]", set.new(), NonKeyVal),
